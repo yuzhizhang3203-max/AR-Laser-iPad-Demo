@@ -1,5 +1,36 @@
 # AR-Laser-iPad-Demo
 
+## V4: physical green laser calibration prototype
+
+Open [index_V4.html](./index_V4.html) over HTTPS with `v4-green.mjs` served
+alongside it. Start AR and tap the floor once. Aim the reticle at the same
+flat, vertical wall that carries the physical green laser. Hold the iPad
+steady and keep a clear section of the line in view. If the wall hit drops
+in and out, tap while aiming at the wall to pin the current plane. Use
+**Recalibrate** before switching walls.
+
+The calibration status reports whether the Viewer supplies color, whether a
+green segment was found, and whether the segment could be placed on the wall.
+Compare the displayed green height to a tape measure. Adjust the blue offset
+with the height buttons or enter a blue height in meters. **Finish
+Calibration** freezes the last accepted observation and the blue line's
+position; the blue height can then be changed without tracking the physical
+laser. **Recalibrate** starts a new observation without losing the floor
+reference. The expandable map shows the observed green segment, the blue
+line, and the same V2 reference grid. After locking, green is a snapshot.
+
+V4 needs the iOS WebXR Viewer's experimental `computerVision` bridge and
+user authorization, not just a visible camera background or working V2
+hit tests. It processes frames locally and does not save or upload them.
+If the installed Viewer cannot deliver usable frames, **V2 Manual Mode**
+preserves floor, tap-to-place blue anchors and the expandable map. V4 does
+not scan a room or use LiDAR depth. It assumes the visible green segment is
+on the selected wall and does not extend the segment around corners. Verify
+measurements with a physical tool.
+
+Run `node --test tests/v4_green_test.mjs` for synthetic color and wall-ray
+checks. The tests do not establish Viewer or iPad compatibility.
+
 ## V3: automatic wall scan prototype
 
 Open `index_V3.html` over HTTPS in a WebXR viewer with hit testing and DOM
