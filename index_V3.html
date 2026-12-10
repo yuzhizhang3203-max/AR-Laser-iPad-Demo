@@ -1,0 +1,711 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <title>AR Virtual Laser Level & Spatial Mapping V3</title>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no">
+  <style>
+    body {
+      margin: 0;
+      background-color: #000;
+      color: #fff;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      overflow: hidden;
+    }
+    #ui-panel {
+      position: relative;
+      z-index: 100;
+      flex: 0 1 auto;
+      max-height: 45%;
+      overflow-y: auto;
+      box-sizing: border-box;
+      background: rgba(15, 23, 42, 0.85);
+      backdrop-filter: blur(8px);
+      padding: 14px 18px;
+      border-radius: 12px;
+      border-left: 5px solid #38bdf8;
+      box-shadow: 0 4px 20px rgba(0,0,0,0.5);
+      pointer-events: auto;
+    }
+    .title {
+      font-size: 13px;
+      color: #94a3b8;
+      text-transform: uppercase;
+      letter-spacing: 1px;
+      margin-bottom: 4px;
+    }
+    #status-bar {
+      font-size: 16px;
+      font-weight: 700;
+      color: #38bdf8;
+      margin-bottom: 10px;
+      line-height: 1.4;
+    }
+    .metrics {
+      display: flex;
+      gap: 16px;
+      margin-bottom: 10px;
+      font-size: 14px;
+      background: rgba(56, 189, 248, 0.1);
+      padding: 8px 12px;
+      border-radius: 6px;
+    }
+    .metrics span { color: #cbd5e1; }
+    .metrics strong { color: #fff; font-size: 16px; font-family: monospace; }
+    .btn-group {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+    }
+    button {
+      background: #1e293b;
+      color: #f8fafc;
+      border: 1px solid #38bdf8;
+      padding: 8px 14px;
+      border-radius: 6px;
+      font-size: 14px;
+      font-weight: 600;
+      cursor: pointer;
+    }
+    button:active { background: #38bdf8; color: #06121a; }
+    button.danger { border-color: #ef4444; color: #fca5a5; }
+    #overlay { position: absolute; inset: 0; pointer-events: none; }
+    #overlay-layout {
+      position: absolute;
+      inset: 16px 16px 76px;
+      display: flex;
+      flex-direction: column;
+      pointer-events: none;
+    }
+    #map-panel {
+      position: relative;
+      align-self: flex-end;
+      flex: 0 1 auto;
+      min-height: 0;
+      overflow-y: auto;
+      margin-top: 8px;
+      z-index: 101;
+      width: min(230px, calc(100vw - 32px));
+      background: rgba(15, 23, 42, 0.94);
+      border: 1px solid #38bdf8;
+      border-radius: 12px;
+      padding: 8px;
+      box-sizing: border-box;
+      pointer-events: auto;
+      box-shadow: 0 4px 20px rgba(0,0,0,0.5);
+    }
+    #map-panel.expanded {
+      position: absolute;
+      inset: 0;
+      width: 100%;
+      max-height: none;
+      margin: 0;
+      display: flex;
+      flex-direction: column;
+      z-index: 102;
+    }
+    .map-header { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+    .map-header strong { font-size: 13px; }
+    .map-actions { display: flex; gap: 6px; }
+    .map-actions button { padding: 5px 8px; font-size: 12px; }
+    #map-viewport { position: relative; height: clamp(60px, 16vh, 140px); margin-top: 6px; overflow: hidden; }
+    #map-panel.expanded #map-viewport { flex: 1; min-height: 120px; }
+    #map-viewport canvas { display: block; width: 100%; height: 100%; touch-action: none; }
+    #map-open { position: absolute; inset: 0; width: 100%; opacity: 0; }
+    #map-panel.expanded #map-open { display: none; }
+    .map-note { font-size: 11px; color: #cbd5e1; line-height: 1.35; margin: 6px 0 0; }
+    #map-panel:not(.expanded) .expanded-only { display: none; }
+    #map-panel.expanded #map-expand { display: none; }
+    @media (max-height: 600px) {
+      #ui-panel { padding: 8px 12px; }
+      .metrics { margin-bottom: 5px; }
+      #map-viewport { height: 90px; }
+    }
+  </style>
+</head>
+<body>
+
+  <!-- 顶部悬浮控制面板 -->
+  <div id="overlay">
+  <div id="overlay-layout">
+    <div id="ui-panel">
+      <div class="title">AR Virtual Laser Level / Automatic Wall Scan V3</div>
+      <div id="status-bar">Step 1: Tap the bottom [START AR] button, then aim at and move across the floor.</div>
+
+      <div class="metrics">
+        <div>Line height: <strong id="val-height">1.20</strong> m</div>
+        <div>Segment length (may overlap): <strong id="val-length">0.00</strong> m</div>
+        <div>Wall segments: <strong id="val-points">0</strong></div>
+      </div>
+      <div class="btn-group">
+        <button onclick="changeHeight(0.10)">Height +10 cm</button>
+        <button onclick="changeHeight(-0.10)">Height -10 cm</button>
+        <button onclick="changeHeight(0.01)">Fine +1 cm</button>
+        <button onclick="changeHeight(-0.01)">Fine -1 cm</button>
+        <button id="calibrate-wall" onclick="calibrateWall()">Calibrate wall (0/2)</button>
+        <button class="danger" onclick="resetAll()">Reset</button>
+      </div>
+    </div>
+    <section id="map-panel" aria-label="3D measurement map">
+      <div class="map-header">
+        <strong>3D Measurement Map</strong>
+        <div class="map-actions">
+          <button id="map-expand" type="button">Expand</button>
+          <button id="map-reset-view" class="expanded-only" type="button">Reset view</button>
+          <button id="map-close" class="expanded-only" type="button">Close</button>
+        </div>
+      </div>
+      <div id="map-viewport">
+        <button id="map-open" type="button" aria-label="Expand 3D measurement map"></button>
+      </div>
+      <p class="map-note">Reference grid only, not a room scan. Cyan: floor; blue: estimated wall lines; orange: device.</p>
+      <p class="map-note expanded-only">Drag to rotate. Pinch or scroll to zoom.</p>
+    </section>
+  </div>
+  </div>
+
+  <!-- 通过公共 CDN 直接加载开源 Three.js 引擎，免本地安装 -->
+  <script type="importmap">
+    {
+      "imports": {
+        "three": "https://unpkg.com/three@0.160.0/build/three.module.js",
+        "three/addons/": "https://unpkg.com/three@0.160.0/examples/jsm/"
+      }
+    }
+  </script>
+
+  <script type="module">
+    import * as THREE from 'three';
+    import { ARButton } from 'three/addons/webxr/ARButton.js';
+    import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+
+    let camera, scene, renderer, controller, reticle;
+    let hitTestSource = null;
+    let hitTestSourceRequested = false;
+
+    // 核心工程状态变量
+    let floorY = null;           // 地面绝对 Y 坐标 (m)
+    let targetHeight = 1.20;     // 默认离地 1.20m
+    let wallSegments = [];
+    let scanSamples = [];
+    let calibrations = 0;
+    let calibrationPending = false;
+    let lastSampleTime = -Infinity;
+    let lastWallHitTime = -Infinity;
+    let trackingLost = false;
+    let activeSegmentIndex = null;
+    let floorMarker = null;      // 地面 0.0m 基准标记
+    let laserLine = null;        // 虚拟激光连续折线
+    let mapScene, mapCamera, mapRenderer, mapControls, mapGrid, mapData, mapDevice;
+    let mapFloorPoint = null;
+    let lastMapRender = 0;
+    let xrSession = null;
+    let mapOverlayAvailable = true;
+    let lastUiInteraction = -Infinity;
+
+    init();
+    animate();
+
+    function init() {
+      const container = document.createElement('div');
+      document.body.appendChild(container);
+
+      scene = new THREE.Scene();
+      camera = new THREE.PerspectiveCamera(70, window.innerWidth / window.innerHeight, 0.01, 30);
+
+      renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
+      renderer.setPixelRatio(window.devicePixelRatio);
+      renderer.setSize(window.innerWidth, window.innerHeight);
+      renderer.xr.enabled = true;
+      container.appendChild(renderer.domElement);
+
+      // 创建 WebXR 启动按钮，请求 hit-test (射线测距) 与 dom-overlay (UI常驻)
+      const arBtn = ARButton.createButton(renderer, {
+        requiredFeatures: ['hit-test'],
+        optionalFeatures: ['dom-overlay'],
+        domOverlay: { root: document.getElementById('overlay') }
+      });
+      document.body.appendChild(arBtn);
+
+      // 1. Create the blue AR hit-test reticle
+      const ringGeo = new THREE.RingGeometry(0.035, 0.048, 32).rotateX(-Math.PI / 2);
+      const ringMat = new THREE.MeshBasicMaterial({ color: 0x38bdf8, side: THREE.DoubleSide });
+      reticle = new THREE.Mesh(ringGeo, ringMat);
+      reticle.matrixAutoUpdate = false;
+      reticle.visible = false;
+      scene.add(reticle);
+
+      // 准星中心十字点
+      const centerDot = new THREE.Mesh(
+        new THREE.CircleGeometry(0.006, 16).rotateX(-Math.PI / 2),
+        new THREE.MeshBasicMaterial({ color: 0xffffff, side: THREE.DoubleSide })
+      );
+      reticle.add(centerDot);
+
+      // 2. Initialize the thick blue glowing laser line
+      laserLine = new THREE.Group();
+      scene.add(laserLine);
+
+      // 监听屏幕点击事件 (但忽略点击顶部 UI 按钮的动作)
+      controller = renderer.xr.getController(0);
+      controller.addEventListener('select', onScreenTap);
+      scene.add(controller);
+
+      initMap();
+      updateCalibrationButton();
+      for (const id of ['ui-panel', 'map-panel']) {
+        const panel = document.getElementById(id);
+        panel.addEventListener('beforexrselect', event => event.preventDefault());
+        for (const type of ['pointerdown', 'pointerup', 'touchstart', 'touchend']) {
+          panel.addEventListener(type, () => { lastUiInteraction = performance.now(); }, { passive: true });
+        }
+      }
+      renderer.xr.addEventListener('sessionstart', onSessionStart);
+      renderer.xr.addEventListener('sessionend', onSessionEnd);
+      window.addEventListener('resize', onWindowResize);
+    }
+
+    // 当用户点击 iPad 屏幕画面时触发
+    function onScreenTap() {
+      if (!reticle.visible || document.getElementById('map-panel').classList.contains('expanded') ||
+          performance.now() - lastUiInteraction < 500) return;
+
+      // 获取当前射线击中物理表面的真实三维坐标 (X, Y, Z)
+      const hitPos = new THREE.Vector3();
+      hitPos.setFromMatrixPosition(reticle.matrix);
+
+      // 【状态 A：第一次点击 -> 锁定地面 0.0m 基准】
+      if (floorY === null) {
+        floorY = hitPos.y;
+
+        // 在地板上放置一个蓝色圆盘代表地面基准点
+        floorMarker = new THREE.Mesh(
+          new THREE.CylinderGeometry(0.06, 0.06, 0.004, 32),
+          new THREE.MeshBasicMaterial({ color: 0x38bdf8 })
+        );
+        floorMarker.position.copy(hitPos);
+        scene.add(floorMarker);
+        mapFloorPoint = hitPos.clone();
+        updateMapData(true);
+        updateCalibrationButton();
+
+        document.getElementById('status-bar').innerText =
+          `Floor baseline locked. Slowly scan across a wall to estimate a ${targetHeight.toFixed(2)} m line.`;
+      }
+      else if (calibrationPending) {
+        const matrix = reticle.matrix.elements || reticle.matrix.values;
+        if (!isWallHit(matrix)) {
+          setStatus('Aim at a vertical wall and tap to calibrate.');
+          return;
+        }
+        scanSamples = [];
+        activeSegmentIndex = null;
+        scanSamples.push(hitPos);
+        calibrationPending = false;
+        calibrations++;
+        updateCalibrationButton();
+        setStatus('Wall calibration accepted. Slowly scan across this wall to build a line.');
+      }
+    }
+
+    function setStatus(message) {
+      document.getElementById('status-bar').innerText = message;
+    }
+
+    function updateCalibrationButton() {
+      const button = document.getElementById('calibrate-wall');
+      button.innerText = calibrationPending ? 'Cancel calibration' : `Calibrate wall (${calibrations}/2)`;
+      button.disabled = floorY === null || (!calibrationPending && calibrations >= 2);
+    }
+
+    window.calibrateWall = function() {
+      if (floorY === null || (!calibrationPending && calibrations >= 2)) return;
+      calibrationPending = !calibrationPending;
+      finishScan();
+      updateCalibrationButton();
+      setStatus(calibrationPending
+        ? 'Aim at a vertical wall and tap once to calibrate. Then scan across it.'
+        : 'Calibration cancelled. Slowly scan across a wall.');
+    };
+
+    function isWallHit(matrix) {
+      // WebXR hit-test poses align their Y axis with the surface normal.
+      if (!matrix || matrix.length !== 16) return false;
+      const normalLength = Math.hypot(matrix[4], matrix[5], matrix[6]);
+      return normalLength > 0.9 && Math.abs(matrix[5] / normalLength) <= 0.35;
+    }
+
+    function finishScan() {
+      scanSamples = [];
+      activeSegmentIndex = null;
+    }
+
+    function fitWall(samples) {
+      if (samples.length < 5) return null;
+      let x = 0, z = 0;
+      samples.forEach(p => { x += p.x; z += p.z; });
+      x /= samples.length;
+      z /= samples.length;
+      let xx = 0, xz = 0, zz = 0;
+      samples.forEach(p => {
+        const dx = p.x - x, dz = p.z - z;
+        xx += dx * dx; xz += dx * dz; zz += dz * dz;
+      });
+      const angle = 0.5 * Math.atan2(2 * xz, xx - zz);
+      const dx = Math.cos(angle), dz = Math.sin(angle);
+      let min = Infinity, max = -Infinity, maxError = 0;
+      samples.forEach(p => {
+        const px = p.x - x, pz = p.z - z;
+        const along = px * dx + pz * dz;
+        min = Math.min(min, along);
+        max = Math.max(max, along);
+        maxError = Math.max(maxError, Math.abs(px * dz - pz * dx));
+      });
+      if (max - min < 0.25 || maxError > 0.06) return null;
+      return {
+        start: new THREE.Vector3(x + min * dx, floorY + targetHeight, z + min * dz),
+        end: new THREE.Vector3(x + max * dx, floorY + targetHeight, z + max * dz)
+      };
+    }
+
+    function recordWallSample(point, timestamp) {
+      if (calibrationPending || timestamp - lastSampleTime < 150) return;
+      lastSampleTime = timestamp;
+      const last = scanSamples[scanSamples.length - 1];
+      if (last) {
+        const distance = Math.hypot(point.x - last.x, point.z - last.z);
+        if (distance < 0.04) return;
+        if (distance > 0.35) finishScan();
+      }
+      if (scanSamples.length >= 5) {
+        const fit = fitWall(scanSamples);
+        if (fit) {
+          const dx = fit.end.x - fit.start.x, dz = fit.end.z - fit.start.z;
+          const distance = Math.abs((point.x - fit.start.x) * dz - (point.z - fit.start.z) * dx) / Math.hypot(dx, dz);
+          if (distance > 0.06) finishScan();
+        }
+      }
+      scanSamples.push(point.clone());
+      const fit = fitWall(scanSamples);
+      if (fit) {
+        let isNewSegment = false;
+        if (activeSegmentIndex === null) {
+          if (wallSegments.length >= 200) {
+            finishScan();
+            setStatus('Wall segment limit reached. Reset to start a new scan.');
+            return;
+          }
+          activeSegmentIndex = wallSegments.length;
+          wallSegments.push(fit);
+          isNewSegment = true;
+        } else {
+          wallSegments[activeSegmentIndex] = fit;
+        }
+        updateLaserGeometryAndMetrics();
+        if (isNewSegment && !document.getElementById('map-panel').classList.contains('expanded')) fitMapView();
+        setStatus('Estimated wall line found. Continue scanning; avoid gaps and check alignment.');
+      } else {
+        setStatus('Scanning wall. Move slowly across it to collect a stable line.');
+        if (scanSamples.length >= 12) scanSamples.shift();
+      }
+      if (scanSamples.length >= 160) {
+        const finalPoint = scanSamples[scanSamples.length - 1];
+        finishScan();
+        scanSamples.push(finalPoint);
+      }
+    }
+
+    function updateLaserGeometryAndMetrics() {
+      rebuildLaserGroup([], laserLine, false);
+      let total = 0;
+      wallSegments.forEach(segment => {
+        addGlowSegment(laserLine, segment.start, segment.end, false);
+        total += segment.start.distanceTo(segment.end);
+      });
+      document.getElementById('val-points').innerText = wallSegments.length;
+      document.getElementById('val-length').innerText = total.toFixed(3);
+      updateMapData(false);
+    }
+
+    function rebuildLaserGroup(points, group, preview) {
+      while (group.children.length) {
+        const child = group.children[0];
+        group.remove(child);
+        child.geometry?.dispose();
+        child.material?.dispose();
+      }
+
+      for (let i = 1; i < points.length; i++) {
+        addGlowSegment(group, points[i - 1], points[i], preview);
+      }
+    }
+
+    function addGlowSegment(group, start, end, preview) {
+      const direction = new THREE.Vector3().subVectors(end, start);
+      const length = direction.length();
+      if (length < 0.001) return;
+
+      const midpoint = new THREE.Vector3().addVectors(start, end).multiplyScalar(0.5);
+      const orientation = new THREE.Quaternion().setFromUnitVectors(
+        new THREE.Vector3(0, 1, 0),
+        direction.clone().normalize()
+      );
+
+      const halo = new THREE.Mesh(
+        new THREE.CylinderGeometry(preview ? 0.022 : 0.018, preview ? 0.022 : 0.018, length, 12),
+        new THREE.MeshBasicMaterial({
+          color: 0x0077ff,
+          transparent: true,
+          opacity: preview ? 0.22 : 0.30,
+          depthWrite: false,
+          blending: THREE.AdditiveBlending
+        })
+      );
+      halo.position.copy(midpoint);
+      halo.quaternion.copy(orientation);
+      group.add(halo);
+
+      const core = new THREE.Mesh(
+        new THREE.CylinderGeometry(preview ? 0.008 : 0.006, preview ? 0.008 : 0.006, length, 16),
+        new THREE.MeshBasicMaterial({ color: preview ? 0xa9efff : 0x66d9ff })
+      );
+      core.position.copy(midpoint);
+      core.quaternion.copy(orientation);
+      group.add(core);
+    }
+
+    function initMap() {
+      const panel = document.getElementById('map-panel');
+      const viewport = document.getElementById('map-viewport');
+      mapScene = new THREE.Scene();
+      mapScene.background = new THREE.Color(0x0b172a);
+      mapCamera = new THREE.PerspectiveCamera(45, 1, 0.01, 200);
+      mapRenderer = new THREE.WebGLRenderer({ antialias: true });
+      mapRenderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+      viewport.prepend(mapRenderer.domElement);
+      mapControls = new OrbitControls(mapCamera, mapRenderer.domElement);
+      mapControls.enabled = false;
+      mapControls.enablePan = false;
+      mapControls.minDistance = 0.3;
+      mapControls.maxDistance = 100;
+
+      mapGrid = new THREE.GridHelper(10, 20, 0x467c9a, 0x25445c);
+      mapGrid.visible = false;
+      mapScene.add(mapGrid);
+      mapData = new THREE.Group();
+      mapScene.add(mapData);
+      mapDevice = new THREE.Group();
+      mapDevice.add(new THREE.ArrowHelper(new THREE.Vector3(0, 0, -1), new THREE.Vector3(), 0.4, 0xffae42, 0.13, 0.08));
+      const deviceBody = new THREE.Mesh(
+        new THREE.SphereGeometry(0.06, 12, 12),
+        new THREE.MeshBasicMaterial({ color: 0xffae42 })
+      );
+      mapDevice.add(deviceBody);
+      mapDevice.visible = false;
+      mapScene.add(mapDevice);
+
+      function setExpanded(expanded) {
+        panel.classList.toggle('expanded', expanded);
+        mapControls.enabled = expanded;
+        resizeMap();
+        if (expanded) document.getElementById('map-close').focus();
+        else document.getElementById('map-expand').focus();
+      }
+      document.getElementById('map-open').addEventListener('click', () => setExpanded(true));
+      document.getElementById('map-expand').addEventListener('click', () => setExpanded(true));
+      document.getElementById('map-close').addEventListener('click', () => setExpanded(false));
+      document.getElementById('map-reset-view').addEventListener('click', fitMapView);
+      fitMapView();
+      resizeMap();
+    }
+
+    function resizeMap() {
+      if (!mapRenderer) return;
+      const viewport = document.getElementById('map-viewport');
+      const width = viewport.clientWidth;
+      const height = viewport.clientHeight;
+      if (!width || !height) return;
+      mapCamera.aspect = width / height;
+      mapCamera.updateProjectionMatrix();
+      mapRenderer.setSize(width, height, false);
+    }
+
+    function fitMapView() {
+      const points = mapFloorPoint
+        ? [mapFloorPoint, ...wallSegments.flatMap(segment => [segment.start, segment.end])]
+        : [];
+      const bounds = new THREE.Box3();
+      points.forEach(point => bounds.expandByPoint(point));
+      const center = points.length ? bounds.getCenter(new THREE.Vector3()) : new THREE.Vector3();
+      const size = points.length ? bounds.getSize(new THREE.Vector3()).length() : 0;
+      const distance = Math.max(2.5, size * 1.8);
+      mapControls.target.copy(center);
+      mapCamera.position.copy(center).add(new THREE.Vector3(distance, distance, distance));
+      mapControls.update();
+    }
+
+    function updateMapData(refit) {
+      rebuildLaserGroup([], mapData, false);
+      mapGrid.visible = !!mapFloorPoint;
+      if (mapFloorPoint) {
+        mapGrid.position.copy(mapFloorPoint);
+        const floorPoint = new THREE.Mesh(
+          new THREE.SphereGeometry(0.07, 16, 16),
+          new THREE.MeshBasicMaterial({ color: 0x38f5e1 })
+        );
+        floorPoint.position.copy(mapFloorPoint);
+        mapData.add(floorPoint);
+      }
+      wallSegments.forEach(segment => addGlowSegment(mapData, segment.start, segment.end, false));
+      if (refit) fitMapView();
+    }
+
+    function onSessionStart() {
+      xrSession = renderer.xr.getSession();
+      mapOverlayAvailable = !!xrSession.domOverlayState;
+      if (!mapOverlayAvailable) {
+        console.warn('DOM overlay is unavailable; AR controls and the 3D map may not be visible.');
+      }
+    }
+
+    function onSessionEnd() {
+      if (hitTestSource) hitTestSource.cancel();
+      hitTestSource = null;
+      hitTestSourceRequested = false;
+      xrSession = null;
+      reticle.visible = false;
+      mapDevice.visible = false;
+      window.resetAll();
+      document.getElementById('status-bar').innerText =
+        mapOverlayAvailable
+          ? 'AR session ended. Measurements were cleared because their coordinates belong to that session.'
+          : 'This viewer did not provide DOM overlay; AR controls and the map require a compatible viewer.';
+    }
+
+    async function requestHitTest(session) {
+      try {
+        const viewerSpace = await session.requestReferenceSpace('viewer');
+        const source = await session.requestHitTestSource({ space: viewerSpace });
+        if (xrSession !== session) {
+          source.cancel();
+          return;
+        }
+        hitTestSource = source;
+      } catch (error) {
+        if (xrSession === session) {
+          console.error('Unable to start hit testing:', error);
+          document.getElementById('status-bar').innerText = 'Unable to start surface detection. End AR and try again.';
+        }
+      }
+    }
+
+    // UI 按钮：动态升降激光水平线高度
+    window.changeHeight = function(delta) {
+      targetHeight = Math.max(0.05, Math.round((targetHeight + delta) * 100) / 100);
+      document.getElementById('val-height').innerText = targetHeight.toFixed(2);
+
+      if (floorY !== null) {
+        const newY = floorY + targetHeight;
+        wallSegments.forEach(segment => {
+          segment.start.y = newY;
+          segment.end.y = newY;
+        });
+        updateLaserGeometryAndMetrics();
+      }
+    };
+
+    // UI 按钮：一键重置
+    window.resetAll = function() {
+      floorY = null;
+      wallSegments = [];
+      finishScan();
+      calibrations = 0;
+      calibrationPending = false;
+      lastSampleTime = -Infinity;
+      lastWallHitTime = -Infinity;
+      trackingLost = false;
+      updateCalibrationButton();
+      if (floorMarker) {
+        scene.remove(floorMarker);
+        floorMarker.geometry.dispose();
+        floorMarker.material.dispose();
+        floorMarker = null;
+      }
+      mapFloorPoint = null;
+      updateMapData(true);
+      rebuildLaserGroup([], laserLine, false);
+      document.getElementById('val-length').innerText = '0.00';
+      document.getElementById('val-points').innerText = '0';
+      document.getElementById('status-bar').innerText =
+        'Reset complete. Aim at the floor and tap to lock a new 0.00 m baseline.';
+    };
+
+    function onWindowResize() {
+      camera.aspect = window.innerWidth / window.innerHeight;
+      camera.updateProjectionMatrix();
+      renderer.setSize(window.innerWidth, window.innerHeight);
+      resizeMap();
+    }
+
+    function animate() {
+      renderer.setAnimationLoop(render);
+    }
+
+    function render(timestamp, frame) {
+      if (frame) {
+        const referenceSpace = renderer.xr.getReferenceSpace();
+        const session = renderer.xr.getSession();
+
+        if (!hitTestSourceRequested) {
+          hitTestSourceRequested = true;
+          requestHitTest(session);
+        }
+
+        const viewerPose = frame.getViewerPose(referenceSpace);
+        mapDevice.visible = !!viewerPose;
+        if (viewerPose) {
+          const transform = viewerPose.transform;
+          mapDevice.position.set(transform.position.x, transform.position.y, transform.position.z);
+          mapDevice.quaternion.set(transform.orientation.x, transform.orientation.y, transform.orientation.z, transform.orientation.w);
+        } else if (floorY !== null && !trackingLost) {
+          trackingLost = true;
+          finishScan();
+          setStatus('Tracking lost. Move slowly until tracking resumes, then continue scanning.');
+        }
+        if (hitTestSource) {
+          const hitTestResults = frame.getHitTestResults(hitTestSource);
+          if (hitTestResults.length > 0) {
+            const hit = hitTestResults[0];
+            const pose = hit.getPose(referenceSpace);
+            reticle.visible = !!pose && !!viewerPose;
+            if (reticle.visible) {
+              reticle.matrix.fromArray(pose.transform.matrix);
+              if (trackingLost) {
+                trackingLost = false;
+                setStatus('Tracking resumed. Continue scanning the wall.');
+              }
+              if (floorY !== null && isWallHit(pose.transform.matrix)) {
+                lastWallHitTime = timestamp;
+                const point = new THREE.Vector3().setFromMatrixPosition(reticle.matrix);
+                recordWallSample(point, timestamp);
+              }
+            }
+          } else {
+            reticle.visible = false;
+          }
+          if (floorY !== null && !calibrationPending && !trackingLost && scanSamples.length &&
+              timestamp - lastWallHitTime > 1000) {
+            finishScan();
+            setStatus('Wall detection lost. Aim at the wall and scan slowly to resume.');
+          }
+        }
+      }
+      renderer.render(scene, camera);
+      if (timestamp - lastMapRender >= 66) {
+        mapRenderer.render(mapScene, mapCamera);
+        lastMapRender = timestamp;
+      }
+    }
+  </script>
+</body>
+</html>
