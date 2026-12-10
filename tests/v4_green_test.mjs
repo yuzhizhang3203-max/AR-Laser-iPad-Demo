@@ -64,7 +64,7 @@ test('scaled camera intrinsics and portrait remapping produce metric wall height
   assert.equal(intersectWall(origin, [0, 0, 1], wallPoint, normal), null);
 });
 
-test('finish freezes the green reference while blue changes; recalibration clears it but keeps the floor', () => {
+function runPageTest(code) {
   const html = readFileSync(new URL('../index_V4.html', import.meta.url), 'utf8');
   const script = html.match(/<script type="module">([\s\S]*?)<\/script>/)[1]
     .replace(/^\s*import .+;$/gm, '')
@@ -78,7 +78,11 @@ test('finish freezes the green reference while blue changes; recalibration clear
     } },
     assert,
   });
-  vm.runInContext(script + `
+  vm.runInContext(script + code, ctx);
+}
+
+test('finish freezes the green reference while blue changes; recalibration clears it but keeps the floor', () => {
+  runPageTest(`
     let starts = 0, stops = 0;
     drawCalibration = syncCalibrationUI;
     rebuildLaserGroup = () => {};
@@ -104,5 +108,39 @@ test('finish freezes the green reference while blue changes; recalibration clear
     assert.equal(floorY, -0.2);
     assert.equal(starts, 1);
     assert.equal(stops, 2);
-  `, ctx);
+  `);
+});
+
+test('camera stream timeout tries one frame and distinguishes empty callbacks from silence', () => {
+  runPageTest(`
+    let timer, streams = 0, requests = 0, forwarded = 0, stops = 0;
+    window.setTimeout = callback => { timer = callback; return 1; };
+    window.clearTimeout = () => { timer = null; };
+    const original = () => forwarded++;
+    window.onComputerVisionData = original;
+    window.webkit = { messageHandlers: {
+      startSendingComputerVisionData: { postMessage: () => streams++ },
+      requestComputerVisionData: { postMessage: () => requests++ },
+      stopSendingComputerVisionData: { postMessage: () => stops++ }
+    } };
+    xrSession = {};
+    startCamera();
+    assert.equal(streams, 1);
+    assert.equal(requests, 0);
+    timer();
+    assert.equal(requests, 1);
+    timer();
+    assert.match(calStatus.textContent, /No camera callback received/);
+    window.onComputerVisionData({ frame: { buffers: [] } });
+    timer();
+    assert.match(calStatus.textContent, /1; no pixel buffers received/);
+    window.onComputerVisionData({ frame: { buffers: [{}] } });
+    assert.equal(framesReceived, 1);
+    assert.equal(nextCameraRequestAt, 660);
+    assert.equal(forwarded, 2);
+    stopCamera();
+    assert.equal(stops, 1);
+    assert.equal(window.onComputerVisionData, original);
+    assert.equal(nextCameraRequestAt, Infinity);
+  `);
 });

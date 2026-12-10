@@ -11,6 +11,9 @@ in and out, tap while aiming at the wall to pin the current plane. Use
 
 The calibration status reports whether the Viewer supplies color, whether a
 green segment was found, and whether the segment could be placed on the wall.
+If continuous delivery times out, V4 tries the Viewer's single-frame request
+when available. The status distinguishes no callback from callbacks without
+pixel buffers; neither confirms that camera-data permission was granted.
 Compare the displayed green height to a tape measure. Adjust the blue offset
 with the height buttons or enter a blue height in meters. **Finish
 Calibration** freezes the last accepted observation and the blue line's

@@ -609,7 +609,8 @@
       cameraLabel = '';
       const handlers = window.webkit?.messageHandlers;
       const stream = handlers?.startSendingComputerVisionData;
-      const start = stream ?? handlers?.requestComputerVisionData;
+      const request = handlers?.requestComputerVisionData;
+      const start = stream ?? request;
       if (xrSession.enabledFeatures && !Array.from(xrSession.enabledFeatures).includes('computerVision')) {
         calStatus.textContent = 'Viewer did not enable computerVision. Try V2 Manual Mode.';
         return;
@@ -620,7 +621,9 @@
         return;
       }
       const session = xrSession;
+      let callbacksReceived = 0;
       const receive = function(detail) {
+        if (xrSession === session && mode === 'tracking') callbacksReceived++;
         if (xrSession === session && mode === 'tracking' && detail?.frame?.buffers?.length) {
           framesReceived++;
           if (singleFrameRequest) nextCameraRequestAt = performance.now() + 160;
@@ -633,7 +636,7 @@
       };
       callbackHook = { receive, previous };
       window.onComputerVisionData = receive;
-      singleFrameRequest = stream ? null : start;
+      singleFrameRequest = stream ? null : request;
       calStatus.textContent = 'Waiting for AR camera frames. Allow camera data access if prompted.';
       try {
         start.postMessage({});
@@ -643,9 +646,29 @@
         calStatus.textContent = 'Viewer rejected the camera start request. Try V2 Manual Mode.';
         return;
       }
+      function reportTimeout() {
+        if (xrSession !== session || mode !== 'tracking' || framesReceived > 0) return;
+        const path = singleFrameRequest ? (stream ? 'stream + single frame' : 'single frame') : 'stream';
+        const result = callbacksReceived
+          ? `Camera callbacks: ${callbacksReceived}; no pixel buffers received`
+          : 'No camera callback received';
+        calStatus.textContent = `${result} (${path}). Check Viewer permissions or use V2 Manual Mode.`;
+      }
       cameraTimeout = window.setTimeout(() => {
-        if (xrSession === session && mode === 'tracking' && framesReceived === 0) {
-          calStatus.textContent = 'No camera frames received. Check Viewer permissions, or use V2 Manual Mode.';
+        if (xrSession !== session || mode !== 'tracking' || framesReceived > 0) return;
+        if (!stream || !request) {
+          reportTimeout();
+          return;
+        }
+        singleFrameRequest = request;
+        calStatus.textContent = 'No frames from the Viewer stream. Trying a single-frame request.';
+        try {
+          request.postMessage({});
+          cameraTimeout = window.setTimeout(reportTimeout, 3500);
+        } catch (error) {
+          console.warn('Unable to request a single Viewer camera frame:', error);
+          singleFrameRequest = null;
+          calStatus.textContent = 'No stream frames, and the Viewer rejected the single-frame request.';
         }
       }, 3500);
     }
@@ -890,30 +913,30 @@
                 rebuildLaserGroup([lastPt, previewPt], previewLine, true);
               }
             }
-            if (pendingFrame && mode === 'tracking' && floorY !== null) {
-              const sample = pendingFrame;
-              pendingFrame = null;
-              processCameraSample(sample, viewerPose);
-            }
-            if (singleFrameRequest && performance.now() >= nextCameraRequestAt) {
-              nextCameraRequestAt = Infinity;
-              try {
-                singleFrameRequest.postMessage({});
-              } catch (error) {
-                console.warn('Unable to request Viewer camera frame:', error);
-                stopCamera();
-                calStatus.textContent = 'Viewer stopped accepting camera requests. Recalibrate to retry.';
-              }
-            }
-            if (mode === 'tracking' && green && performance.now() - lastSolution > 1100) {
-              if (!finishButton.disabled) syncCalibrationUI();
-              if (performance.now() - lastSample > 1100) {
-                calStatus.textContent = `${cameraLabel} | Camera frames paused. Recalibrate to retry.`;
-              }
-            }
           } else {
             reticle.visible = false;
             rebuildLaserGroup([], previewLine, true);
+          }
+        }
+        if (pendingFrame && mode === 'tracking' && floorY !== null) {
+          const sample = pendingFrame;
+          pendingFrame = null;
+          processCameraSample(sample, viewerPose);
+        }
+        if (singleFrameRequest && performance.now() >= nextCameraRequestAt) {
+          nextCameraRequestAt = Infinity;
+          try {
+            singleFrameRequest.postMessage({});
+          } catch (error) {
+            console.warn('Unable to request Viewer camera frame:', error);
+            stopCamera();
+            calStatus.textContent = 'Viewer stopped accepting camera requests. Recalibrate to retry.';
+          }
+        }
+        if (mode === 'tracking' && green && performance.now() - lastSolution > 1100) {
+          if (!finishButton.disabled) syncCalibrationUI();
+          if (performance.now() - lastSample > 1100) {
+            calStatus.textContent = `${cameraLabel} | Camera frames paused. Recalibrate to retry.`;
           }
         }
       }
