@@ -14,6 +14,9 @@ green segment was found, and whether the segment could be placed on the wall.
 If continuous delivery times out, V4 tries the Viewer's single-frame request
 when available. The status distinguishes no callback from callbacks without
 pixel buffers; neither confirms that camera-data permission was granted.
+If a frame arrives but cannot be decoded, the status identifies the failed
+check and reports the buffer count, dimensions, row stride and payload byte
+lengths. These diagnostics do not include image contents.
 Compare the displayed green height to a tape measure. Adjust the blue offset
 with the height buttons or enter a blue height in meters. **Finish
 Calibration** freezes the last accepted observation and the blue line's

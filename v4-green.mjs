@@ -1,30 +1,69 @@
-function readPlane(plane, channels) {
+function readPlane(plane) {
   const { width, height, bytesPerRow } = plane?.size ?? {};
-  if (![width, height, bytesPerRow].every(Number.isSafeInteger) ||
-      width < 1 || height < 1 || bytesPerRow < width * channels) return null;
-  let data = plane.buffer;
+  let data = plane?.buffer;
+  let error;
   if (typeof data === 'string') {
-    const decoded = atob(data);
-    data = Uint8Array.from(decoded, c => c.charCodeAt(0));
+    try {
+      data = Uint8Array.from(atob(data), c => c.charCodeAt(0));
+    } catch (e) {
+      if (e.name !== 'InvalidCharacterError') throw e;
+      data = null;
+      error = 'invalid base64';
+    }
   } else if (ArrayBuffer.isView(data)) {
     data = new Uint8Array(data.buffer, data.byteOffset, data.byteLength);
   } else if (data instanceof ArrayBuffer) {
     data = new Uint8Array(data);
   } else {
-    return null;
+    error = data == null ? 'missing payload' : 'unsupported payload type';
+    data = null;
   }
-  return data.length >= bytesPerRow * (height - 1) + width * channels
-    ? { width, height, bytesPerRow, data } : null;
+  return { width, height, bytesPerRow, data, error };
+}
+
+function checkPlane(plane, rowBytes) {
+  const { width, height, bytesPerRow, data, error } = plane;
+  if (error) return error;
+  if (![width, height, bytesPerRow, rowBytes].every(value => Number.isSafeInteger(value) && value > 0)) {
+    return 'invalid dimensions or stride';
+  }
+  if (bytesPerRow < rowBytes) return `stride needs at least ${rowBytes} B`;
+  const required = bytesPerRow * (height - 1) + rowBytes;
+  if (data.byteLength < required) return `payload needs at least ${required} B`;
+  return null;
+}
+
+function planeInfo(name, plane) {
+  const number = value => Number.isSafeInteger(value) ? value : '?';
+  return `${name}: ${number(plane.width)}x${number(plane.height)}, stride ${number(plane.bytesPerRow)} B, payload ${plane.data?.byteLength ?? '?'} B`;
 }
 
 export function detectGreenLine(frame) {
   const format = frame.pixelFormatType ?? frame.pixelFormat;
   const packed = /^(RGBA|BGRA)32$/.test(format);
   const yuv = /^(YUV420P|YUV420SP_NV12|kCVPixelFormatType_420YpCbCr8BiPlanarFullRange|kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange)$/.test(format);
-  const image = (packed || yuv) && readPlane(frame.buffers?.[0], packed ? 4 : 1);
-  const uv = yuv && readPlane(frame.buffers?.[1], 2);
-  if (!image || (yuv && (!uv || uv.width !== Math.ceil(image.width / 2) ||
-      uv.height !== Math.ceil(image.height / 2)))) return { color: false, format };
+  const buffers = frame.buffers ?? [];
+  if (!packed && !yuv) return { color: false, format, diagnostic: `Unsupported format; ${buffers.length} buffers.` };
+  const image = readPlane(buffers[0]);
+  const uv = yuv ? readPlane(buffers[1]) : null;
+  const imageName = yuv ? 'Y' : 'RGBA/BGRA';
+  const diagnostic = `${buffers.length} buffers | ${planeInfo(imageName, image)}` +
+    (uv ? ` | ${planeInfo('CbCr', uv)}` : '');
+  const fail = message => ({ color: false, format, diagnostic: `${message} | ${diagnostic}` });
+  const imageError = checkPlane(image, image.width * (packed ? 4 : 1));
+  if (imageError) return fail(`${imageName}: ${imageError}`);
+  if (uv) {
+    if (!buffers[1]) return fail('Missing CbCr buffer');
+    const chromaWidth = Math.ceil(image.width / 2);
+    const chromaRowBytes = chromaWidth * 2;
+    const chromaError = checkPlane(uv, chromaRowBytes);
+    if (chromaError) return fail(`CbCr: ${chromaError}`);
+    // Interleaved CbCr width may be reported in sample pairs or in bytes.
+    if ((uv.width !== chromaWidth && uv.width !== chromaRowBytes) ||
+        uv.height !== Math.ceil(image.height / 2)) {
+      return fail(`CbCr: expected width ${chromaWidth} samples or ${chromaRowBytes} B, height ${Math.ceil(image.height / 2)}`);
+    }
+  }
 
   const { width, height, bytesPerRow, data } = image;
   const bgra = format === 'BGRA32';

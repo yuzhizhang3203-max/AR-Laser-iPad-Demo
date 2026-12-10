@@ -36,10 +36,25 @@ test('Viewer Y + interleaved CbCr base64 detects green; luma alone is not report
   const result = detectGreenLine({ pixelFormatType, buffers });
   assert.equal(result.color, true);
   for (const [, py] of result.line) assert.ok(Math.abs(py - 28.5) < 1);
-  assert.equal(detectGreenLine({ pixelFormatType, buffers: buffers.slice(0, 1) }).color, false);
+  const byteWidth = [buffers[0], plane(uv, width, width, height / 2)];
+  assert.deepEqual(detectGreenLine({ pixelFormatType, buffers: byteWidth }).line, result.line);
+  const missing = detectGreenLine({ pixelFormatType, buffers: buffers.slice(0, 1) });
+  assert.equal(missing.color, false);
+  assert.match(missing.diagnostic, /Missing CbCr buffer.*1 buffers.*Y: 96x64, stride 96 B, payload 6144 B/);
   assert.equal(detectGreenLine({ pixelFormat: 'GRAY8', buffers: buffers.slice(0, 1) }).color, false);
   uv.fill(128);
   assert.equal(detectGreenLine({ pixelFormatType, buffers: [buffers[0], plane(uv, width, width / 2, height / 2)] }).line, null);
+});
+
+test('color diagnostics report which plane failed and include decoded buffer sizes', () => {
+  const pixelFormatType = 'kCVPixelFormatType_420YpCbCr8BiPlanarFullRange';
+  const y = plane(new Uint8Array(width * height), width);
+  const short = plane(new Uint8Array(100), width, width / 2, height / 2);
+  const result = detectGreenLine({ pixelFormatType, buffers: [y, short] });
+  assert.equal(result.color, false);
+  assert.match(result.diagnostic, /CbCr: payload needs at least 3072 B.*2 buffers.*CbCr: 48x32, stride 96 B, payload 100 B/);
+  const malformed = { ...short, buffer: '###' };
+  assert.match(detectGreenLine({ pixelFormatType, buffers: [y, malformed] }).diagnostic, /CbCr: invalid base64/);
 });
 
 test('scaled camera intrinsics and portrait remapping produce metric wall heights', () => {
@@ -76,10 +91,42 @@ function runPageTest(code) {
       if (!elements.has(id)) elements.set(id, {});
       return elements.get(id);
     } },
-    assert,
+    assert, detectGreenLine, ArrayBuffer, Uint8Array, btoa,
   });
   vm.runInContext(script + code, ctx);
 }
+
+test('queued frames retain color when the original Viewer callback clears and reuses buffers', () => {
+  runPageTest(`
+    const y = new Uint8Array(96 * 64).fill(110);
+    const uv = new Uint8Array(96 * 32).fill(128);
+    for (let x = 5; x < 43; x++) uv.set([70, 62], 14 * 96 + 2 * x);
+    const frame = {
+      pixelFormatType: 'kCVPixelFormatType_420YpCbCr8BiPlanarFullRange',
+      buffers: [
+        { size: { width: 96, height: 64, bytesPerRow: 96 }, buffer: btoa(String.fromCharCode(...y)) },
+        { size: { width: 48, height: 32, bytesPerRow: 96 }, buffer: uv }
+      ]
+    };
+    window.setTimeout = () => 1;
+    window.webkit = { messageHandlers: { startSendingComputerVisionData: { postMessage() {} } } };
+    window.onComputerVisionData = detail => {
+      for (const plane of detail.frame.buffers) {
+        if (ArrayBuffer.isView(plane.buffer)) plane.buffer.fill(0);
+        plane.buffer = null;
+        plane.size.width = 0;
+      }
+    };
+    xrSession = {};
+    startCamera();
+    window.onComputerVisionData({ frame });
+    assert.equal(frame.buffers[0].buffer, null);
+    assert.equal(frame.buffers[1].buffer, null);
+    const result = detectGreenLine(pendingFrame.frame);
+    assert.equal(result.color, true);
+    assert.ok(result.line);
+  `);
+});
 
 test('finish freezes the green reference while blue changes; recalibration clears it but keeps the floor', () => {
   runPageTest(`

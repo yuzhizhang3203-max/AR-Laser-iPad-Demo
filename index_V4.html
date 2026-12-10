@@ -71,7 +71,7 @@
     button:active { background: #38bdf8; color: #06121a; }
     button.danger { border-color: #ef4444; color: #fca5a5; }
     button:disabled { opacity: 0.45; cursor: default; }
-    #cal-status { color: #a7f3d0; font-size: 13px; margin: 6px 0; }
+    #cal-status { color: #a7f3d0; font-size: 13px; margin: 6px 0; overflow-wrap: anywhere; }
     #set-height { display: inline-flex; align-items: center; gap: 5px; }
     #height-input { width: 5.5em; padding: 6px; }
     #overlay { position: absolute; inset: 0; pointer-events: none; }
@@ -193,7 +193,7 @@
     import * as THREE from 'three';
     import { ARButton } from 'three/addons/webxr/ARButton.js';
     import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
-    import { cameraRay, detectGreenLine, intersectWall } from './v4-green.mjs';
+    import { cameraRay, detectGreenLine, intersectWall } from './v4-green.mjs?v=2';
 
     let camera, scene, renderer, controller, reticle;
     let hitTestSource = null;
@@ -629,7 +629,19 @@
           if (singleFrameRequest) nextCameraRequestAt = performance.now() + 160;
           if (performance.now() - lastSample >= 160) {
             lastSample = performance.now();
-            pendingFrame = { frame: detail.frame, camera: detail.camera };
+            // The Viewer consumes and clears the original buffer fields in its callback.
+            const { frame, camera } = detail;
+            const buffers = Array.from(frame.buffers, plane => {
+              if (!plane) return plane;
+              let buffer = plane.buffer;
+              if (ArrayBuffer.isView(buffer)) {
+                buffer = new Uint8Array(buffer.buffer, buffer.byteOffset, buffer.byteLength).slice();
+              } else if (buffer instanceof ArrayBuffer) {
+                buffer = buffer.slice(0);
+              }
+              return { size: { ...plane.size }, buffer };
+            });
+            pendingFrame = { frame: { ...frame, buffers }, camera };
           }
         }
         return previous.call(this, detail);
@@ -705,7 +717,7 @@
         candidate = null;
         calStatus.textContent = `${cameraLabel} | ${message}`;
       };
-      if (!image.color) return waiting('Check whether the Viewer supplies color data.');
+      if (!image.color) return waiting(image.diagnostic);
       if (!image.line) return waiting('No green line detected. Aim at a clearly visible section.');
 
       const wall = pinnedWall ?? currentWall;
