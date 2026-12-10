@@ -1,7 +1,7 @@
 <!DOCTYPE html>
-<html lang="zh-CN">
+<html lang="en">
 <head>
-  <title>AR 虚拟激光水平仪 & 空间测绘 Demo</title>
+  <title>AR Virtual Laser Level & Spatial Mapping</title>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no">
   <style>
@@ -22,7 +22,7 @@
       backdrop-filter: blur(8px);
       padding: 14px 18px;
       border-radius: 12px;
-      border-left: 5px solid #00ff66;
+      border-left: 5px solid #38bdf8;
       box-shadow: 0 4px 20px rgba(0,0,0,0.5);
       pointer-events: auto;
     }
@@ -36,7 +36,7 @@
     #status-bar {
       font-size: 16px;
       font-weight: 700;
-      color: #00ff66;
+      color: #38bdf8;
       margin-bottom: 10px;
       line-height: 1.4;
     }
@@ -45,7 +45,7 @@
       gap: 16px;
       margin-bottom: 10px;
       font-size: 14px;
-      background: rgba(0, 255, 102, 0.1);
+      background: rgba(56, 189, 248, 0.1);
       padding: 8px 12px;
       border-radius: 6px;
     }
@@ -59,14 +59,14 @@
     button {
       background: #1e293b;
       color: #f8fafc;
-      border: 1px solid #00ff66;
+      border: 1px solid #38bdf8;
       padding: 8px 14px;
       border-radius: 6px;
       font-size: 14px;
       font-weight: 600;
       cursor: pointer;
     }
-    button:active { background: #00ff66; color: #000; }
+    button:active { background: #38bdf8; color: #06121a; }
     button.danger { border-color: #ef4444; color: #fca5a5; }
   </style>
 </head>
@@ -74,21 +74,21 @@
 
   <!-- 顶部悬浮控制面板 -->
   <div id="ui-panel">
-    <div class="title">Next-Gen Virtual Laser Level PoC</div>
-    <div id="status-bar">步骤 1：请点击屏幕底部 [START AR] 启动相机，先对准地板轻轻晃动</div>
+    <div class="title">AR Virtual Laser Level / Spatial Mapping</div>
+    <div id="status-bar">Step 1: Tap the bottom [START AR] button, then aim at and move across the floor.</div>
     
     <div class="metrics">
-      <div>设定线高: <strong id="val-height">1.20</strong> m</div>
-      <div>测绘线总长: <strong id="val-length">0.00</strong> m</div>
-      <div>已打锚点: <strong id="val-points">0</strong> 个</div>
+      <div>Line height: <strong id="val-height">1.20</strong> m</div>
+      <div>Mapped length: <strong id="val-length">0.00</strong> m</div>
+      <div>Anchors: <strong id="val-points">0</strong></div>
     </div>
 
     <div class="btn-group">
-      <button onclick="changeHeight(0.10)">线高 +10cm</button>
-      <button onclick="changeHeight(-0.10)">线高 -10cm</button>
-      <button onclick="changeHeight(0.01)">微调 +1cm</button>
-      <button onclick="changeHeight(-0.01)">微调 -1cm</button>
-      <button class="danger" onclick="resetAll()">重置全屋基准</button>
+      <button onclick="changeHeight(0.10)">Height +10 cm</button>
+      <button onclick="changeHeight(-0.10)">Height -10 cm</button>
+      <button onclick="changeHeight(0.01)">Fine +1 cm</button>
+      <button onclick="changeHeight(-0.01)">Fine -1 cm</button>
+      <button class="danger" onclick="resetAll()">Reset</button>
     </div>
   </div>
 
@@ -143,9 +143,9 @@
       });
       document.body.appendChild(arBtn);
 
-      // 1. 创建绿色激光瞄准准星环 (Reticle)
+      // 1. Create the blue AR hit-test reticle
       const ringGeo = new THREE.RingGeometry(0.035, 0.048, 32).rotateX(-Math.PI / 2);
-      const ringMat = new THREE.MeshBasicMaterial({ color: 0x00ff66, side: THREE.DoubleSide });
+      const ringMat = new THREE.MeshBasicMaterial({ color: 0x38bdf8, side: THREE.DoubleSide });
       reticle = new THREE.Mesh(ringGeo, ringMat);
       reticle.matrixAutoUpdate = false;
       reticle.visible = false;
@@ -158,14 +158,12 @@
       );
       reticle.add(centerDot);
 
-      // 2. 初始化 532nm 荧光绿虚拟激光主线
-      const lineMat = new THREE.LineBasicMaterial({ color: 0x00ff66, linewidth: 6 });
-      laserLine = new THREE.Line(new THREE.BufferGeometry(), lineMat);
+      // 2. Initialize the thick blue glowing laser line
+      laserLine = new THREE.Group();
       scene.add(laserLine);
 
-      // 3. 初始化实时预览引导线 (黄色细线)
-      const previewMat = new THREE.LineBasicMaterial({ color: 0xffff00, linewidth: 2, transparent: true, opacity: 0.7 });
-      previewLine = new THREE.Line(new THREE.BufferGeometry(), previewMat);
+      // 3. Initialize the real-time blue preview line
+      previewLine = new THREE.Group();
       scene.add(previewLine);
 
       // 监听屏幕点击事件 (但忽略点击顶部 UI 按钮的动作)
@@ -197,7 +195,7 @@
         scene.add(floorMarker);
 
         document.getElementById('status-bar').innerText =
-          `✅ 地面 0.0m 基准已锁死！请抬起 iPad 对准四周墙面点击，生成 ${targetHeight.toFixed(2)}m 水平激光线`;
+          `Floor baseline locked at 0.00 m. Aim at the walls and tap to create a ${targetHeight.toFixed(2)} m horizontal laser line.`;
       } 
       // 【状态 B：后续点击墙面 -> 保留墙面真实 X, Z，强行锁死高度为 floorY + 1.2m】
       else {
@@ -205,10 +203,10 @@
         const laserPt = new THREE.Vector3(hitPos.x, lockedY, hitPos.z);
         wallPoints.push(laserPt);
 
-        // 在墙面 1.2m 处放置一颗高亮绿色激光锚点球
+        // Place a bright blue anchor at the locked wall height
         const sphere = new THREE.Mesh(
           new THREE.SphereGeometry(0.012, 16, 16),
-          new THREE.MeshBasicMaterial({ color: 0x00ff66 })
+          new THREE.MeshBasicMaterial({ color: 0x66d9ff })
         );
         sphere.position.copy(laserPt);
         scene.add(sphere);
@@ -223,8 +221,7 @@
       document.getElementById('val-points').innerText = wallPoints.length;
 
       if (wallPoints.length >= 2) {
-        laserLine.geometry.dispose();
-        laserLine.geometry = new THREE.BufferGeometry().setFromPoints(wallPoints);
+        rebuildLaserGroup(wallPoints, laserLine, false);
 
         // 累加计算墙面激光线总长度 (空间欧氏距离测绘)
         let totalDist = 0;
@@ -233,11 +230,58 @@
         }
         document.getElementById('val-length').innerText = totalDist.toFixed(3);
         document.getElementById('status-bar').innerText =
-          `🟢 激光辅助线已贴墙！当前测绘累计线长: ${(totalDist * 100).toFixed(1)} 厘米 (继续点墙角可折弯延伸)`;
+          `Blue laser line placed. Total mapped length: ${(totalDist * 100).toFixed(1)} cm. Tap another wall corner to continue.`;
       } else if (wallPoints.length === 1) {
         document.getElementById('status-bar').innerText =
-          `🟢 第 1 个墙面激光锚点已就位！请对准墙面另一侧再次点击拉出水平线`;
+          `Anchor 1 placed. Aim at another wall position and tap again to draw the line.`;
       }
+    }
+
+    function rebuildLaserGroup(points, group, preview) {
+      while (group.children.length) {
+        const child = group.children[0];
+        group.remove(child);
+        child.geometry?.dispose();
+        child.material?.dispose();
+      }
+
+      for (let i = 1; i < points.length; i++) {
+        addGlowSegment(group, points[i - 1], points[i], preview);
+      }
+    }
+
+    function addGlowSegment(group, start, end, preview) {
+      const direction = new THREE.Vector3().subVectors(end, start);
+      const length = direction.length();
+      if (length < 0.001) return;
+
+      const midpoint = new THREE.Vector3().addVectors(start, end).multiplyScalar(0.5);
+      const orientation = new THREE.Quaternion().setFromUnitVectors(
+        new THREE.Vector3(0, 1, 0),
+        direction.clone().normalize()
+      );
+
+      const halo = new THREE.Mesh(
+        new THREE.CylinderGeometry(preview ? 0.022 : 0.018, preview ? 0.022 : 0.018, length, 12),
+        new THREE.MeshBasicMaterial({
+          color: 0x0077ff,
+          transparent: true,
+          opacity: preview ? 0.22 : 0.30,
+          depthWrite: false,
+          blending: THREE.AdditiveBlending
+        })
+      );
+      halo.position.copy(midpoint);
+      halo.quaternion.copy(orientation);
+      group.add(halo);
+
+      const core = new THREE.Mesh(
+        new THREE.CylinderGeometry(preview ? 0.008 : 0.006, preview ? 0.008 : 0.006, length, 16),
+        new THREE.MeshBasicMaterial({ color: preview ? 0xa9efff : 0x66d9ff })
+      );
+      core.position.copy(midpoint);
+      core.quaternion.copy(orientation);
+      group.add(core);
     }
 
     // UI 按钮：动态升降激光水平线高度
@@ -262,11 +306,12 @@
       anchorMeshes.forEach(m => scene.remove(m));
       anchorMeshes = [];
       if (floorMarker) { scene.remove(floorMarker); floorMarker = null; }
-      laserLine.geometry.setFromPoints([]);
-      previewLine.geometry.setFromPoints([]);
+      rebuildLaserGroup([], laserLine, false);
+      rebuildLaserGroup([], previewLine, true);
       document.getElementById('val-length').innerText = '0.00';
       document.getElementById('val-points').innerText = '0';
-      document.getElementById('status-bar').innerText = '🔄 已重置：请先对准地板点击屏幕，重新锁定 0.0m 基准';
+      document.getElementById('status-bar').innerText =
+        'Reset complete. Aim at the floor and tap to lock a new 0.00 m baseline.';
     };
 
     function onWindowResize() {
@@ -310,11 +355,11 @@
               const currHit = new THREE.Vector3().setFromMatrixPosition(reticle.matrix);
               const previewPt = new THREE.Vector3(currHit.x, floorY + targetHeight, currHit.z);
               const lastPt = wallPoints[wallPoints.length - 1];
-              previewLine.geometry.dispose();
-              previewLine.geometry = new THREE.BufferGeometry().setFromPoints([lastPt, previewPt]);
+              rebuildLaserGroup([lastPt, previewPt], previewLine, true);
             }
           } else {
             reticle.visible = false;
+            rebuildLaserGroup([], previewLine, true);
           }
         }
       }
