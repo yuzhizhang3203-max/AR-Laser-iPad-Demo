@@ -13,11 +13,12 @@
       overflow: hidden;
     }
     #ui-panel {
-      position: absolute;
-      top: 16px;
-      left: 16px;
-      right: 16px;
+      position: relative;
       z-index: 100;
+      flex: 0 1 auto;
+      max-height: 45%;
+      overflow-y: auto;
+      box-sizing: border-box;
       background: rgba(15, 23, 42, 0.85);
       backdrop-filter: blur(8px);
       padding: 14px 18px;
@@ -69,10 +70,20 @@
     button:active { background: #38bdf8; color: #06121a; }
     button.danger { border-color: #ef4444; color: #fca5a5; }
     #overlay { position: absolute; inset: 0; pointer-events: none; }
-    #map-panel {
+    #overlay-layout {
       position: absolute;
-      right: 16px;
-      bottom: 76px;
+      inset: 16px 16px 76px;
+      display: flex;
+      flex-direction: column;
+      pointer-events: none;
+    }
+    #map-panel {
+      position: relative;
+      align-self: flex-end;
+      flex: 0 1 auto;
+      min-height: 0;
+      overflow-y: auto;
+      margin-top: 8px;
       z-index: 101;
       width: min(230px, calc(100vw - 32px));
       background: rgba(15, 23, 42, 0.94);
@@ -84,8 +95,11 @@
       box-shadow: 0 4px 20px rgba(0,0,0,0.5);
     }
     #map-panel.expanded {
-      inset: 16px;
-      width: auto;
+      position: absolute;
+      inset: 0;
+      width: 100%;
+      max-height: none;
+      margin: 0;
       display: flex;
       flex-direction: column;
       z-index: 102;
@@ -94,7 +108,7 @@
     .map-header strong { font-size: 13px; }
     .map-actions { display: flex; gap: 6px; }
     .map-actions button { padding: 5px 8px; font-size: 12px; }
-    #map-viewport { position: relative; height: 140px; margin-top: 6px; overflow: hidden; }
+    #map-viewport { position: relative; height: clamp(60px, 16vh, 140px); margin-top: 6px; overflow: hidden; }
     #map-panel.expanded #map-viewport { flex: 1; min-height: 120px; }
     #map-viewport canvas { display: block; width: 100%; height: 100%; touch-action: none; }
     #map-open { position: absolute; inset: 0; width: 100%; opacity: 0; }
@@ -113,14 +127,23 @@
 
   <!-- 顶部悬浮控制面板 -->
   <div id="overlay">
-  <div id="ui-panel">
-    <div class="title">AR Virtual Laser Level / Spatial Mapping</div>
-    <div id="status-bar">Step 1: Tap the bottom [START AR] button, then aim at and move across the floor.</div>
+  <div id="overlay-layout">
+    <div id="ui-panel">
+      <div class="title">AR Virtual Laser Level / Spatial Mapping</div>
+      <div id="status-bar">Step 1: Tap the bottom [START AR] button, then aim at and move across the floor.</div>
 
-    <div class="metrics">
-      <div>Line height: <strong id="val-height">1.20</strong> m</div>
-      <div>Mapped length: <strong id="val-length">0.00</strong> m</div>
-      <div>Anchors: <strong id="val-points">0</strong></div>
+      <div class="metrics">
+        <div>Line height: <strong id="val-height">1.20</strong> m</div>
+        <div>Mapped length: <strong id="val-length">0.00</strong> m</div>
+        <div>Anchors: <strong id="val-points">0</strong></div>
+      </div>
+      <div class="btn-group">
+        <button onclick="changeHeight(0.10)">Height +10 cm</button>
+        <button onclick="changeHeight(-0.10)">Height -10 cm</button>
+        <button onclick="changeHeight(0.01)">Fine +1 cm</button>
+        <button onclick="changeHeight(-0.01)">Fine -1 cm</button>
+        <button class="danger" onclick="resetAll()">Reset</button>
+      </div>
     </div>
     <section id="map-panel" aria-label="3D measurement map">
       <div class="map-header">
@@ -137,15 +160,7 @@
       <p class="map-note">Reference grid only, not a room scan. Cyan: floor; blue: anchors and laser; orange: device.</p>
       <p class="map-note expanded-only">Drag to rotate. Pinch or scroll to zoom.</p>
     </section>
-    </div>
-
-    <div class="btn-group">
-      <button onclick="changeHeight(0.10)">Height +10 cm</button>
-      <button onclick="changeHeight(-0.10)">Height -10 cm</button>
-      <button onclick="changeHeight(0.01)">Fine +1 cm</button>
-      <button onclick="changeHeight(-0.01)">Fine -1 cm</button>
-      <button class="danger" onclick="resetAll()">Reset</button>
-    </div>
+  </div>
   </div>
 
   <!-- 通过公共 CDN 直接加载开源 Three.js 引擎，免本地安装 -->
@@ -180,6 +195,7 @@
     let lastMapRender = 0;
     let xrSession = null;
     let mapOverlayAvailable = true;
+    let lastUiInteraction = -Infinity;
 
     init();
     animate();
@@ -235,7 +251,11 @@
 
       initMap();
       for (const id of ['ui-panel', 'map-panel']) {
-        document.getElementById(id).addEventListener('beforexrselect', event => event.preventDefault());
+        const panel = document.getElementById(id);
+        panel.addEventListener('beforexrselect', event => event.preventDefault());
+        for (const type of ['pointerdown', 'pointerup', 'touchstart', 'touchend']) {
+          panel.addEventListener(type, () => { lastUiInteraction = performance.now(); }, { passive: true });
+        }
       }
       renderer.xr.addEventListener('sessionstart', onSessionStart);
       renderer.xr.addEventListener('sessionend', onSessionEnd);
@@ -244,7 +264,8 @@
 
     // 当用户点击 iPad 屏幕画面时触发
     function onScreenTap() {
-      if (!reticle.visible) return;
+      if (!reticle.visible || document.getElementById('map-panel').classList.contains('expanded') ||
+          performance.now() - lastUiInteraction < 500) return;
 
       // 获取当前射线击中物理表面的真实三维坐标 (X, Y, Z)
       const hitPos = new THREE.Vector3();
